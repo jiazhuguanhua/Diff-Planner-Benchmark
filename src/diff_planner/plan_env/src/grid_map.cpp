@@ -43,8 +43,10 @@ void GridMap::InitMap(ros::NodeHandle &nh)
   node_.param("grid_map/lidar_p_max", mapping_parameters_.lidar_p_max, 0.98);
   node_.param("grid_map/lidar_p_occ", mapping_parameters_.lidar_p_occ, 0.85);
   node_.param("grid_map/cloud_enable_raycast", mapping_parameters_.cloud_enable_raycast, true);
+  node_.param("grid_map/max_cloud_points", mapping_parameters_.max_cloud_points, 4000);
   node_.param("grid_map/fading_time", mapping_parameters_.fading_time, 1000.0);
   node_.param("grid_map/min_ray_length", mapping_parameters_.min_ray_length, 0.1);
+  node_.param("grid_map/backend", mapping_parameters_.backend, string("grid"));
 
   node_.param("grid_map/show_occ_time", mapping_parameters_.show_occ_time, false);
 
@@ -95,8 +97,27 @@ void GridMap::InitMap(ros::NodeHandle &nh)
   mapping_data_.ringbuffer_origin3i = Eigen::Vector3i(0, 0, 0);
   mapping_data_.ringbuffer_inf_origin3i = Eigen::Vector3i(0, 0, 0);
 
-  mapping_data_.occupancy_buffer = vector<double>(buffer_size, mapping_parameters_.clamp_min_log);
-  mapping_data_.occupancy_buffer_inflate = vector<uint16_t>(buffer_inf_size, 0);
+  if (mapping_parameters_.backend != "grid" && mapping_parameters_.backend != "octree")
+  {
+    ROS_FATAL("Unsupported grid_map/backend '%s'; expected 'grid' or 'octree'.",
+              mapping_parameters_.backend.c_str());
+    throw std::invalid_argument("unsupported grid_map backend");
+  }
+
+  if (mapping_parameters_.backend == "octree")
+  {
+    octree_.reset(new octomap::OcTree(mapping_parameters_.resolution));
+    octree_->setClampingThresMin(mapping_parameters_.lidar_p_min);
+    octree_->setClampingThresMax(mapping_parameters_.lidar_p_max);
+    octree_->setOccupancyThres(mapping_parameters_.lidar_p_occ);
+    ROS_INFO("Using pure OctoMap backend; inflated collision checks query the tree directly.");
+  }
+  else
+  {
+    mapping_data_.occupancy_buffer = vector<double>(buffer_size, mapping_parameters_.clamp_min_log);
+    mapping_data_.occupancy_buffer_inflate = vector<uint16_t>(buffer_inf_size, 0);
+    ROS_INFO("Using original rolling dense-grid backend.");
+  }
 
   mapping_data_.count_hit_and_miss = vector<short>(buffer_size, 0);
   mapping_data_.count_hit = vector<short>(buffer_size, 0);
@@ -225,6 +246,21 @@ void GridMap::VisualizationCallback(const ros::TimerEvent & /*event*/)
 
 void GridMap::FadingCallback(const ros::TimerEvent & /*event*/)
 {
+  if (IsOctreeBackend())
+  {
+    if (!octree_)
+      return;
+    const float reduce = static_cast<float>((mapping_parameters_.lidar_clamp_max_log -
+                                             mapping_parameters_.lidar_min_occupancy_log) /
+                                            (mapping_parameters_.fading_time * 2));
+    for (auto it = octree_->begin_leafs(), end = octree_->end_leafs(); it != end; ++it)
+      if (it->getLogOdds() > mapping_parameters_.lidar_clamp_min_log + reduce)
+        it->setLogOdds(std::max(static_cast<float>(mapping_parameters_.lidar_clamp_min_log),
+                               it->getLogOdds() - reduce));
+    octree_->updateInnerOccupancy();
+    return;
+  }
+
   const double reduce = (mapping_parameters_.clamp_max_log - mapping_parameters_.min_occupancy_log) / (mapping_parameters_.fading_time * 2); // function called at 2Hz
   const double low_threshold = mapping_parameters_.clamp_min_log + reduce;
 
@@ -377,12 +413,19 @@ void GridMap::PointCloudCallback(const sensor_msgs::PointCloud2ConstPtr &msg)
     return;
   if (isnan(mapping_data_.camera_pos(0)) || isnan(mapping_data_.camera_pos(1)) || isnan(mapping_data_.camera_pos(2)))
     return;
+  const size_t input_point_count = latest_cloud.points.size();
+  const size_t sample_point_count =
+      mapping_parameters_.max_cloud_points > 0
+          ? std::min(input_point_count, static_cast<size_t>(mapping_parameters_.max_cloud_points))
+          : input_point_count;
   mapping_data_.projected_point_count = 0;
-  if (mapping_data_.proj_points.size() < latest_cloud.size())
-    mapping_data_.proj_points.resize(latest_cloud.size());
+  if (mapping_data_.proj_points.size() < sample_point_count)
+    mapping_data_.proj_points.resize(sample_point_count);
 
-  for (const auto &pt : latest_cloud.points)
+  for (size_t sample_idx = 0; sample_idx < sample_point_count; ++sample_idx)
   {
+    const size_t point_idx = sample_idx * input_point_count / sample_point_count;
+    const auto &pt = latest_cloud.points[point_idx];
     if (!std::isfinite(pt.x + pt.y + pt.z))
       continue;
     mapping_data_.proj_points[mapping_data_.projected_point_count++] = Eigen::Vector3d(pt.x + mapping_parameters_.init_x, pt.y + mapping_parameters_.init_y, pt.z + mapping_parameters_.init_z);
@@ -651,15 +694,22 @@ void GridMap::RaycastFromPointCloud()
 
     mapping_data_.count_hit[buf_id] = mapping_data_.count_hit_and_miss[buf_id] = 0;
 
-    if (log_update >= 0 && mapping_data_.occupancy_buffer[buf_id] >= mapping_parameters_.lidar_clamp_max_log)
-      continue;
-    if (log_update <= 0 && mapping_data_.occupancy_buffer[buf_id] <= mapping_parameters_.lidar_clamp_min_log)
-      continue;
+    if (IsOctreeBackend())
+      UpdateOctreeVoxel(mapping_data_.cache_voxel[i], log_update > 0.0);
+    else
+    {
+      if (log_update >= 0 && mapping_data_.occupancy_buffer[buf_id] >= mapping_parameters_.lidar_clamp_max_log)
+        continue;
+      if (log_update <= 0 && mapping_data_.occupancy_buffer[buf_id] <= mapping_parameters_.lidar_clamp_min_log)
+        continue;
 
-    mapping_data_.occupancy_buffer[buf_id] =
-        std::min(std::max(mapping_data_.occupancy_buffer[buf_id] + log_update, mapping_parameters_.lidar_clamp_min_log),
-                 mapping_parameters_.lidar_clamp_max_log);
+      mapping_data_.occupancy_buffer[buf_id] =
+          std::min(std::max(mapping_data_.occupancy_buffer[buf_id] + log_update, mapping_parameters_.lidar_clamp_min_log),
+                   mapping_parameters_.lidar_clamp_max_log);
+    }
   }
+  if (IsOctreeBackend())
+    octree_->updateInnerOccupancy();
   t3 = ros::Time::now();
     if (mapping_parameters_.show_occ_time)
   {
@@ -748,19 +798,22 @@ void GridMap::ProcessRaycast()
 
     mapping_data_.count_hit[idx_ctns] = mapping_data_.count_hit_and_miss[idx_ctns] = 0;
 
-    if (log_odds_update >= 0 && mapping_data_.occupancy_buffer[idx_ctns] >= mapping_parameters_.clamp_max_log)
+    if (IsOctreeBackend())
+      UpdateOctreeVoxel(mapping_data_.cache_voxel[i], log_odds_update > 0.0);
+    else
     {
-      continue;
-    }
-    else if (log_odds_update <= 0 && mapping_data_.occupancy_buffer[idx_ctns] <= mapping_parameters_.clamp_min_log)
-    {
-      continue;
-    }
+      if (log_odds_update >= 0 && mapping_data_.occupancy_buffer[idx_ctns] >= mapping_parameters_.clamp_max_log)
+        continue;
+      if (log_odds_update <= 0 && mapping_data_.occupancy_buffer[idx_ctns] <= mapping_parameters_.clamp_min_log)
+        continue;
 
-    mapping_data_.occupancy_buffer[idx_ctns] =
-        std::min(std::max(mapping_data_.occupancy_buffer[idx_ctns] + log_odds_update, mapping_parameters_.clamp_min_log),
-                 mapping_parameters_.clamp_max_log);
+      mapping_data_.occupancy_buffer[idx_ctns] =
+          std::min(std::max(mapping_data_.occupancy_buffer[idx_ctns] + log_odds_update, mapping_parameters_.clamp_min_log),
+                   mapping_parameters_.clamp_max_log);
+    }
   }
+  if (IsOctreeBackend())
+    octree_->updateInnerOccupancy();
 
   t3 = ros::Time::now();
 
@@ -770,8 +823,33 @@ void GridMap::ProcessRaycast()
   }
 }
 
+void GridMap::UpdateOctreeVoxel(const Eigen::Vector3i &idx, bool occupied)
+{
+  if (!octree_)
+    return;
+  const Eigen::Vector3d center = GlobalIndexToPosition(idx);
+  const float update = static_cast<float>(
+      mapping_data_.use_lidar_prob_for_update
+          ? (occupied ? mapping_parameters_.lidar_prob_hit_log
+                      : mapping_parameters_.lidar_prob_miss_log)
+          : (occupied ? mapping_parameters_.prob_hit_log
+                      : mapping_parameters_.prob_miss_log));
+  octomap::OcTreeNode *node = octree_->search(center.x(), center.y(), center.z());
+  if (!node)
+  {
+    node = octree_->updateNode(center.x(), center.y(), center.z(), false, true);
+    node->setLogOdds(static_cast<float>(
+        mapping_data_.use_lidar_prob_for_update ? mapping_parameters_.lidar_clamp_min_log
+                                                : mapping_parameters_.clamp_min_log));
+  }
+  octree_->updateNode(center.x(), center.y(), center.z(), update, true);
+}
+
 void GridMap::ClearAndInflateLocalMap()
 {
+  if (IsOctreeBackend())
+    return;
+
   const double occupancy_threshold =
       mapping_data_.use_lidar_prob_for_update ? mapping_parameters_.lidar_min_occupancy_log : mapping_parameters_.min_occupancy_log;
   for (int i = 0; i < mapping_data_.cache_voxel_count; ++i)
@@ -858,6 +936,13 @@ void GridMap::ClearBuffer(char case_index, int bound)
         mapping_data_.count_hit_and_miss[id_buf] = 0;
         mapping_data_.flag_traverse[id_buf] = mapping_data_.raycast_num;
         mapping_data_.flag_rayend[id_buf] = mapping_data_.raycast_num;
+        if (IsOctreeBackend())
+        {
+          const Eigen::Vector3d center = GlobalIndexToPosition(id_global);
+          octree_->deleteNode(center.x(), center.y(), center.z());
+          continue;
+        }
+
         mapping_data_.occupancy_buffer[id_buf] = mapping_parameters_.clamp_min_log;
 
         if (mapping_data_.occupancy_buffer_inflate[id_buf_inf] > PLAN_ENV_GRID_MAP_OBSTACLE_FLAG)
@@ -948,7 +1033,7 @@ void GridMap::PublishMap()
           Eigen::Vector3d relative_dir = (Eigen::Vector3d(xd, yd, zd) - mapping_data_.camera_pos);
           if (heading.dot(relative_dir.normalized()) > 0.5)
           {
-            if (mapping_data_.occupancy_buffer[GlobalIndexToBufferIndex(PositionToGlobalIndex(Eigen::Vector3d(xd, yd, zd)))] >= mapping_parameters_.min_occupancy_log)
+            if (GetOccupancy(Eigen::Vector3d(xd, yd, zd)))
               cloud.push_back(pcl::PointXYZ(xd, yd, zd));
           }
         }
@@ -982,7 +1067,7 @@ void GridMap::PublishInflatedMap()
           Eigen::Vector3d relative_dir = (Eigen::Vector3d(xd, yd, zd) - mapping_data_.camera_pos);
           if (heading.dot(relative_dir.normalized()) > 0.0)
           {
-            if (mapping_data_.occupancy_buffer_inflate[GlobalIndexToInflatedBufferIndex(PositionToGlobalIndex(Eigen::Vector3d(xd, yd, zd)))])
+            if (GetInflatedOccupancy(Eigen::Vector3d(xd, yd, zd)))
               cloud.push_back(pcl::PointXYZ(xd, yd, zd));
           }
         }

@@ -22,6 +22,8 @@
 #include <message_filters/sync_policies/exact_time.h>
 #include <message_filters/time_synchronizer.h>
 
+#include <octomap/OcTree.h>
+
 #include <plan_env/raycast.h>
 
 #define PLAN_ENV_LOGIT(x) (log((x) / (1 - (x))))
@@ -68,8 +70,12 @@ struct MappingParameters
   double lidar_prob_hit_log, lidar_prob_miss_log, lidar_clamp_min_log,
       lidar_clamp_max_log, lidar_min_occupancy_log; // PLAN_ENV_LOGIT of occupancy probability (cloud)
   bool cloud_enable_raycast;
+  int max_cloud_points;
   double min_ray_length;                                                                   // range of doing raycasting
   double fading_time;
+
+  /* storage backend: grid (original) or octree (pure tree queries) */
+  string backend;
 
   /* visualization and computation time display */
   bool show_occ_time;
@@ -178,6 +184,8 @@ private:
   inline bool IsInBuffer(const Eigen::Vector3i &idx);
   inline bool IsInInflatedBuffer(const Eigen::Vector3d &pos);
   inline bool IsInInflatedBuffer(const Eigen::Vector3i &idx);
+  inline bool IsOctreeBackend() const;
+  inline bool IsOctreeOccupied(const Eigen::Vector3i &idx, double occupancy_log_threshold);
 
   void PublishMap();
   void PublishInflatedMap();
@@ -210,6 +218,7 @@ private:
   void TestIndexingCost();
   bool NeedsDepthOdometryUpdate();
   void InitializeMapBoundary();
+  void UpdateOctreeVoxel(const Eigen::Vector3i &idx, bool occupied);
 
   // typedef message_filters::sync_policies::ExactTime<sensor_msgs::Image,
   // nav_msgs::Odometry> SyncPolicyImageOdom; typedef
@@ -236,6 +245,8 @@ private:
   ros::Subscriber indep_cloud_sub_, indep_odom_sub_, extrinsic_sub_;
   ros::Publisher map_pub_, map_inf_pub_;
   ros::Timer occ_timer_, vis_timer_, fading_timer_;
+
+  std::unique_ptr<octomap::OcTree> octree_;
 
   //
   uniform_real_distribution<double> rand_noise_;
@@ -415,7 +426,11 @@ inline int GridMap::GetOccupancy(Eigen::Vector3d pos)
   if (!IsInBuffer(pos))
     return 0;
 
-  return mapping_data_.occupancy_buffer[GlobalIndexToBufferIndex(PositionToGlobalIndex(pos))] > mapping_parameters_.min_occupancy_log ? 1 : 0;
+  const Eigen::Vector3i idx = PositionToGlobalIndex(pos);
+  if (IsOctreeBackend())
+    return IsOctreeOccupied(idx, mapping_parameters_.min_occupancy_log) ? 1 : 0;
+
+  return mapping_data_.occupancy_buffer[GlobalIndexToBufferIndex(idx)] > mapping_parameters_.min_occupancy_log ? 1 : 0;
 }
 
 inline int GridMap::GetInflatedOccupancy(Eigen::Vector3d pos)
@@ -426,7 +441,36 @@ inline int GridMap::GetInflatedOccupancy(Eigen::Vector3d pos)
   if (!IsInInflatedBuffer(pos))
     return 0;
 
-  return int(mapping_data_.occupancy_buffer_inflate[GlobalIndexToInflatedBufferIndex(PositionToGlobalIndex(pos))]);
+  if (!IsOctreeBackend())
+    return int(mapping_data_.occupancy_buffer_inflate[GlobalIndexToInflatedBufferIndex(PositionToGlobalIndex(pos))]);
+
+  const Eigen::Vector3i center = PositionToGlobalIndex(pos);
+  const int radius = mapping_parameters_.inf_grid;
+  const double occupancy_log_threshold =
+      mapping_data_.use_lidar_prob_for_update ? mapping_parameters_.lidar_min_occupancy_log
+                                              : mapping_parameters_.min_occupancy_log;
+  for (int dx = -radius; dx <= radius; ++dx)
+    for (int dy = -radius; dy <= radius; ++dy)
+      for (int dz = -radius; dz <= radius; ++dz)
+        if (IsOctreeOccupied(center + Eigen::Vector3i(dx, dy, dz), occupancy_log_threshold))
+          return 1;
+  return 0;
+}
+
+inline bool GridMap::IsOctreeBackend() const
+{
+  return mapping_parameters_.backend == "octree";
+}
+
+inline bool GridMap::IsOctreeOccupied(const Eigen::Vector3i &idx, double occupancy_log_threshold)
+{
+  if (!octree_ || !IsInBuffer(idx))
+    return false;
+  const Eigen::Vector3d center((idx(0) + 0.5) * mapping_parameters_.resolution,
+                               (idx(1) + 0.5) * mapping_parameters_.resolution,
+                               (idx(2) + 0.5) * mapping_parameters_.resolution);
+  const octomap::OcTreeNode *node = octree_->search(center.x(), center.y(), center.z());
+  return node != nullptr && node->getLogOdds() > occupancy_log_threshold;
 }
 
 inline bool GridMap::IsInBuffer(const Eigen::Vector3d &pos)

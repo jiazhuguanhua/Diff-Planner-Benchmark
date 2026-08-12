@@ -77,6 +77,8 @@
         <param name="fsm/waypoint4_y" value="$(arg point4_y)" type="double"/>
         <param name="fsm/waypoint4_z" value="$(arg point4_z)" type="double"/>
         <param name="grid_map/resolution" value="0.1" />
+        <!-- grid: original rolling dense map; octree: pure OctoMap queries -->
+        <param name="grid_map/backend" value="grid" />
         <param name="grid_map/map_size_x" value="$(arg map_size_x_)" />
         <param name="grid_map/map_size_y" value="$(arg map_size_y_)" />
         <param name="grid_map/map_size_z" value="$(arg map_size_z_)" />
@@ -114,6 +116,7 @@
         <param name="grid_map/lidar_p_max" value="0.98"/>
         <param name="grid_map/lidar_p_occ" value="0.85"/>
         <param name="grid_map/cloud_enable_raycast" value="true"/>
+        <param name="grid_map/max_cloud_points" value="10000"/>
         <param name="grid_map/fading_time" value="1000.0"/>
         <param name="grid_map/min_ray_length" value="0.1"/>
         <param name="grid_map/max_ray_length" value="4.5"/>
