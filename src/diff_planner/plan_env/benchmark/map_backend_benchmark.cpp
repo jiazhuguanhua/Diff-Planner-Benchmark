@@ -1,3 +1,4 @@
+#include <geometry_msgs/PoseStamped.h>
 #include <nav_msgs/Odometry.h>
 #include <octomap/OcTree.h>
 #include <rosbag/bag.h>
@@ -8,6 +9,7 @@
 #include <sys/resource.h>
 
 #include <Eigen/Core>
+#include <Eigen/Geometry>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -46,6 +48,7 @@ struct KeyHash {
 
 struct Config {
   std::string backend = "grid";
+  std::string profile = "registered";
   std::string bag;
   std::string out_prefix;
   int frames = 120;
@@ -108,14 +111,22 @@ Config ParseArgs(int argc, char** argv) {
     const std::string value(argv[++i]);
     if (arg == "--backend") cfg.backend = value;
     else if (arg == "--bag") cfg.bag = value;
+    else if (arg == "--profile") cfg.profile = value;
     else if (arg == "--out") cfg.out_prefix = value;
     else if (arg == "--frames") cfg.frames = std::stoi(value);
     else if (arg == "--max-points") cfg.max_points = std::stoi(value);
     else if (arg == "--queries") cfg.queries_per_frame = std::stoi(value);
+    else if (arg == "--half-x") cfg.half_range.x() = std::stod(value);
+    else if (arg == "--half-y") cfg.half_range.y() = std::stod(value);
+    else if (arg == "--half-z") cfg.half_range.z() = std::stod(value);
+    else if (arg == "--min-ray") cfg.min_ray = std::stod(value);
+    else if (arg == "--max-ray") cfg.max_ray = std::stod(value);
     else throw std::invalid_argument("unknown argument: " + arg);
   }
   if (cfg.backend != "grid" && cfg.backend != "octree")
     throw std::invalid_argument("backend must be grid or octree");
+  if (cfg.profile != "registered" && cfg.profile != "agrilira")
+    throw std::invalid_argument("profile must be registered or agrilira");
   if (cfg.bag.empty() || cfg.out_prefix.empty())
     throw std::invalid_argument("--bag and --out are required");
   return cfg;
@@ -142,10 +153,14 @@ std::vector<Vec3> SampleCloud(const sensor_msgs::PointCloud2& cloud, int max_poi
 std::vector<Frame> LoadFrames(const Config& cfg) {
   rosbag::Bag bag;
   bag.open(cfg.bag, rosbag::bagmode::Read);
-  const std::vector<std::string> topics{"/Odometry", "/cloud_registered"};
+  const std::vector<std::string> topics =
+      cfg.profile == "agrilira"
+          ? std::vector<std::string>{"/aircraft_pose_enu", "/rslidar_points"}
+          : std::vector<std::string>{"/Odometry", "/cloud_registered"};
   rosbag::View view(bag, rosbag::TopicQuery(topics));
   std::vector<Frame> frames;
   Vec3 latest_origin = Vec3::Zero();
+  Eigen::Quaterniond latest_orientation = Eigen::Quaterniond::Identity();
   bool have_odom = false;
   for (const rosbag::MessageInstance& message : view) {
     if (auto odom = message.instantiate<nav_msgs::Odometry>()) {
@@ -154,12 +169,31 @@ std::vector<Frame> LoadFrames(const Config& cfg) {
       have_odom = true;
       continue;
     }
+    if (auto pose = message.instantiate<geometry_msgs::PoseStamped>()) {
+      latest_origin = Vec3(pose->pose.position.x, pose->pose.position.y,
+                           pose->pose.position.z);
+      latest_orientation = Eigen::Quaterniond(
+          pose->pose.orientation.w, pose->pose.orientation.x,
+          pose->pose.orientation.y, pose->pose.orientation.z).normalized();
+      have_odom = true;
+      continue;
+    }
     auto cloud = message.instantiate<sensor_msgs::PointCloud2>();
     if (!cloud || !have_odom) continue;
     Frame frame;
     frame.stamp = cloud->header.stamp.toSec();
-    frame.origin = latest_origin;
     frame.points = SampleCloud(*cloud, cfg.max_points);
+    if (cfg.profile == "agrilira") {
+      Eigen::Matrix3d r_bl;
+      r_bl << 0.0, 0.0, 1.0,
+              0.0, -1.0, 0.0,
+              1.0, 0.0, 0.0;
+      const Eigen::Matrix3d r_wb = latest_orientation.toRotationMatrix();
+      frame.origin = latest_origin;
+      for (Vec3& point : frame.points) point = r_wb * r_bl * point + latest_origin;
+    } else {
+      frame.origin = latest_origin;
+    }
     frames.push_back(std::move(frame));
     if (static_cast<int>(frames.size()) >= cfg.frames) break;
   }
