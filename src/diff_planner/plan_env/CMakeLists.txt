@@ -16,10 +16,14 @@ find_package(catkin REQUIRED COMPONENTS
   visualization_msgs
   cv_bridge
   message_filters
+  rosbag
+  sensor_msgs
+  nav_msgs
 )
 
 find_package(Eigen3 REQUIRED)
 find_package(PCL 1.7 REQUIRED)
+find_package(octomap REQUIRED)
 
 catkin_package(
  INCLUDE_DIRS include
@@ -35,6 +39,7 @@ include_directories(
     ${Eigen3_INCLUDE_DIRS} 
     ${PCL_INCLUDE_DIRS}
     ${OpenCV_INCLUDE_DIRS}
+    ${OCTOMAP_INCLUDE_DIRS}
 )
 
 link_directories(${PCL_LIBRARY_DIRS})
@@ -47,4 +52,14 @@ add_library( plan_env
 target_link_libraries( plan_env
     ${catkin_LIBRARIES} 
     ${PCL_LIBRARIES}
+    ${OCTOMAP_LIBRARIES}
     )  
+
+add_executable(map_backend_benchmark
+    benchmark/map_backend_benchmark.cpp
+    )
+
+target_link_libraries(map_backend_benchmark
+    ${catkin_LIBRARIES}
+    ${OCTOMAP_LIBRARIES}
+    )

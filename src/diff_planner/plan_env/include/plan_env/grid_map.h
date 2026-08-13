@@ -1,5 +1,5 @@
-#ifndef _GRID_MAP_
-#define _GRID_MAP_
+#ifndef DIFF_PLANNER_PLAN_ENV_INCLUDE_PLAN_ENV_GRID_MAP_H_
+#define DIFF_PLANNER_PLAN_ENV_INCLUDE_PLAN_ENV_GRID_MAP_H_
 
 #include <Eigen/Eigen>
 #include <Eigen/StdVector>
@@ -22,11 +22,13 @@
 #include <message_filters/sync_policies/exact_time.h>
 #include <message_filters/time_synchronizer.h>
 
+#include <octomap/OcTree.h>
+
 #include <plan_env/raycast.h>
 
-#define logit(x) (log((x) / (1 - (x))))
-#define GRID_MAP_OBS_FLAG 32767
-#define GRID_MAP_NEW_PLATFORM_TEST false
+#define PLAN_ENV_LOGIT(x) (log((x) / (1 - (x))))
+#define PLAN_ENV_GRID_MAP_OBSTACLE_FLAG 32767
+#define PLAN_ENV_GRID_MAP_NEW_PLATFORM_TEST false
 
 using namespace std;
 
@@ -34,109 +36,113 @@ using namespace std;
 
 struct MappingParameters
 {
-  bool have_initialized_ = false;
+  bool have_initialized = false;
 
   /* map properties */
-  Eigen::Vector3d local_update_range3d_;
-  Eigen::Vector3i local_update_range3i_;
-  double resolution_, resolution_inv_;
-  double obstacles_inflation_;
-  int inf_grid_;
-  string frame_id_;
-  int pose_type_;
-  bool enable_virtual_wall_;
-  double virtual_ceil_, virtual_ground_;
-  double init_x_, init_y_, init_z_;
+  Eigen::Vector3d local_update_range3d;
+  Eigen::Vector3i local_update_range3i;
+  double resolution, resolution_inv;
+  double obstacles_inflation;
+  int inf_grid;
+  string frame_id;
+  int pose_type;
+  bool enable_virtual_wall;
+  double virtual_ceil, virtual_ground;
+  double init_x, init_y, init_z;
 
   /* camera parameters */
-  double cx_, cy_, fx_, fy_;
+  double cx, cy, fx, fy;
 
   /* time out */
-  double odom_depth_timeout_;
+  double odom_depth_timeout;
 
   /* depth image projection filtering */
-  bool use_depth_filter_;
-  double depth_filter_mindist_, depth_filter_tolerance_;
-  int depth_filter_margin_;
-  double k_depth_scaling_factor_;
-  int skip_pixel_;
+  bool use_depth_filter;
+  double depth_filter_min_distance, depth_filter_tolerance;
+  int depth_filter_margin;
+  double depth_scaling_factor;
+  int skip_pixel;
 
   /* raycasting */
-  double p_hit_, p_miss_, p_min_, p_max_, p_occ_;                                           // occupancy probability (depth)
-  double prob_hit_log_, prob_miss_log_, clamp_min_log_, clamp_max_log_, min_occupancy_log_; // logit of occupancy probability (depth)
-  double lidar_p_hit_, lidar_p_miss_, lidar_p_free_, lidar_p_min_, lidar_p_max_, lidar_p_occ_; // occupancy probability (cloud)
-  double lidar_prob_hit_log_, lidar_prob_miss_log_, lidar_clamp_min_log_,
-      lidar_clamp_max_log_, lidar_min_occupancy_log_; // logit of occupancy probability (cloud)
-  bool cloud_enable_raycast_;
-  double min_ray_length_;                                                                   // range of doing raycasting
-  double fading_time_;
+  double p_hit, p_miss, p_min, p_max, p_occ;                                           // occupancy probability (depth)
+  double prob_hit_log, prob_miss_log, clamp_min_log, clamp_max_log, min_occupancy_log; // PLAN_ENV_LOGIT of occupancy probability (depth)
+  double lidar_p_hit, lidar_p_miss, lidar_p_free, lidar_p_min, lidar_p_max, lidar_p_occ; // occupancy probability (cloud)
+  double lidar_prob_hit_log, lidar_prob_miss_log, lidar_clamp_min_log,
+      lidar_clamp_max_log, lidar_min_occupancy_log; // PLAN_ENV_LOGIT of occupancy probability (cloud)
+  bool cloud_enable_raycast;
+  int max_cloud_points;
+  double min_ray_length;                                                                   // range of doing raycasting
+  double fading_time;
+
+  /* storage backend: grid (original) or octree (pure tree queries) */
+  string backend;
 
   /* visualization and computation time display */
-  bool show_occ_time_;
+  bool show_occ_time;
 };
 
 // intermediate mapping data for fusion
 
 struct MappingData
 {
-  Eigen::Vector3i center_last3i_;
-  // Eigen::Vector3d ringbuffer_origin3d_;
-  Eigen::Vector3i ringbuffer_origin3i_;
-  // Eigen::Vector3d ringbuffer_division3d_;
-  // Eigen::Vector3i ringbuffer_division3i_;
-  Eigen::Vector3d ringbuffer_lowbound3d_;
-  Eigen::Vector3i ringbuffer_lowbound3i_;
-  Eigen::Vector3d ringbuffer_upbound3d_;
-  Eigen::Vector3i ringbuffer_upbound3i_;
-  // Eigen::Vector3d ringbuffer_size3d_;
-  Eigen::Vector3i ringbuffer_size3i_;
-  Eigen::Vector3i ringbuffer_inf_origin3i_;
-  Eigen::Vector3d ringbuffer_inf_lowbound3d_;
-  Eigen::Vector3i ringbuffer_inf_lowbound3i_;
-  Eigen::Vector3d ringbuffer_inf_upbound3d_;
-  Eigen::Vector3i ringbuffer_inf_upbound3i_;
-  Eigen::Vector3i ringbuffer_inf_size3i_;
+  Eigen::Vector3i center_last3i;
+  // Eigen::Vector3d ringbuffer_origin3d;
+  Eigen::Vector3i ringbuffer_origin3i;
+  // Eigen::Vector3d ringbuffer_division3d;
+  // Eigen::Vector3i ringbuffer_division3i;
+  Eigen::Vector3d ringbuffer_lowbound3d;
+  Eigen::Vector3i ringbuffer_lowbound3i;
+  Eigen::Vector3d ringbuffer_upbound3d;
+  Eigen::Vector3i ringbuffer_upbound3i;
+  // Eigen::Vector3d ringbuffer_size3d;
+  Eigen::Vector3i ringbuffer_size3i;
+  Eigen::Vector3i ringbuffer_inf_origin3i;
+  Eigen::Vector3d ringbuffer_inf_lowbound3d;
+  Eigen::Vector3i ringbuffer_inf_lowbound3i;
+  Eigen::Vector3d ringbuffer_inf_upbound3d;
+  Eigen::Vector3i ringbuffer_inf_upbound3i;
+  Eigen::Vector3i ringbuffer_inf_size3i;
 
   // main map data, occupancy of each voxel
 
-  std::vector<double> occupancy_buffer_;
-  std::vector<uint16_t> occupancy_buffer_inflate_;
+  std::vector<double> occupancy_buffer;
+  std::vector<uint16_t> occupancy_buffer_inflate;
 
   // camera position and pose data
 
-  Eigen::Vector3d camera_pos_, last_camera_pos_;
-  Eigen::Matrix3d camera_r_m_, last_camera_r_m_;
-  Eigen::Matrix4d cam2body_;
+  Eigen::Vector3d camera_pos, last_camera_pos;
+  Eigen::Matrix3d camera_r_m, last_camera_r_m;
+  Eigen::Matrix4d camera_to_body;
 
   // depth image data
 
-  cv::Mat depth_image_, last_depth_image_;
+  cv::Mat depth_image, last_depth_image;
 
   // flags of map state
 
-  bool occ_need_update_, local_updated_;
-  bool has_first_depth_;
-  bool has_odom_;
-  bool use_lidar_prob_for_update_;
+  bool occ_need_update, local_updated;
+  bool has_first_depth;
+  bool has_odom;
+  bool use_lidar_prob_for_update;
 
-  // odom_depth_timeout_
-  ros::Time last_occ_update_time_;
-  bool flag_depth_odom_timeout_;
-  bool flag_have_ever_received_depth_;
+  // odom_depth_timeout
+  ros::Time last_occ_update_time;
+  bool flag_depth_odom_timeout;
+  bool flag_have_ever_received_depth;
 
   // depth image projected point cloud
 
-  vector<Eigen::Vector3d> proj_points_;
-  int proj_points_cnt_;
+  vector<Eigen::Vector3d> proj_points;
+  int projected_point_count;
 
   // flag buffers for speeding up raycasting
 
-  vector<short> count_hit_, count_hit_and_miss_;
-  vector<char> flag_traverse_, flag_rayend_;
-  char raycast_num_;
+  vector<short> count_hit, count_hit_and_miss;
+  vector<char> flag_traverse, flag_rayend;
+  char raycast_num;
 
-  vector<Eigen::Vector3i> cache_voxel_;
-  int cache_voxel_cnt_;
+  vector<Eigen::Vector3i> cache_voxel;
+  int cache_voxel_count;
 
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 };
@@ -147,80 +153,87 @@ public:
   GridMap() {}
   ~GridMap() {}
 
-  void initMap(ros::NodeHandle &nh);
-  inline int getOccupancy(Eigen::Vector3d pos);
-  inline int getInflateOccupancy(Eigen::Vector3d pos);
-  inline double getResolution();
-  bool getOdomDepthTimeout() { return md_.flag_depth_odom_timeout_; }
+  void InitMap(ros::NodeHandle &nh);
+  inline int GetOccupancy(Eigen::Vector3d pos);
+  inline int GetInflatedOccupancy(Eigen::Vector3d pos);
+  inline double GetResolution();
+  bool GetOdometryDepthTimeout() { return mapping_data_.flag_depth_odom_timeout; }
 
-  typedef std::shared_ptr<GridMap> Ptr;
+  using Ptr = std::shared_ptr<GridMap>;
 
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
 private:
-  MappingParameters mp_;
-  MappingData md_;
+  MappingParameters mapping_parameters_;
+  MappingData mapping_data_;
 
   enum
   {
-    POSE_STAMPED = 1,
-    ODOMETRY = 2,
-    INVALID_IDX = -10000
+    kPoseStamped = 1,
+    kOdometry = 2,
+    kInvalidIndex = -10000
   };
 
-  inline Eigen::Vector3d globalIdx2Pos(const Eigen::Vector3i &id);  // 1.69ns
-  inline Eigen::Vector3i pos2GlobalIdx(const Eigen::Vector3d &pos); // 0.13ns
-  inline int globalIdx2BufIdx(const Eigen::Vector3i &id);           // 2.2ns
-  inline int globalIdx2InfBufIdx(const Eigen::Vector3i &id);        // 2.2ns
-  inline Eigen::Vector3i BufIdx2GlobalIdx(size_t address);          // 10.18ns
-  inline Eigen::Vector3i infBufIdx2GlobalIdx(size_t address);       // 10.18ns
-  inline bool isInBuf(const Eigen::Vector3d &pos);
-  inline bool isInBuf(const Eigen::Vector3i &idx);
-  inline bool isInInfBuf(const Eigen::Vector3d &pos);
-  inline bool isInInfBuf(const Eigen::Vector3i &idx);
+  inline Eigen::Vector3d GlobalIndexToPosition(const Eigen::Vector3i &id);  // 1.69ns
+  inline Eigen::Vector3i PositionToGlobalIndex(const Eigen::Vector3d &pos); // 0.13ns
+  inline int GlobalIndexToBufferIndex(const Eigen::Vector3i &id);           // 2.2ns
+  inline int GlobalIndexToInflatedBufferIndex(const Eigen::Vector3i &id);        // 2.2ns
+  inline Eigen::Vector3i BufferIndexToGlobalIndex(size_t address);          // 10.18ns
+  inline Eigen::Vector3i InflatedBufferIndexToGlobalIndex(size_t address);       // 10.18ns
+  inline bool IsInBuffer(const Eigen::Vector3d &pos);
+  inline bool IsInBuffer(const Eigen::Vector3i &idx);
+  inline bool IsInInflatedBuffer(const Eigen::Vector3d &pos);
+  inline bool IsInInflatedBuffer(const Eigen::Vector3i &idx);
+  inline bool IsOctreeBackend() const;
+  inline bool IsOctreeOccupied(const Eigen::Vector3i &idx, double occupancy_log_threshold);
 
-  void publishMap();
-  void publishMapInflate();
+  void PublishMap();
+  void PublishInflatedMap();
 
   // get depth image and camera pose
-  void depthPoseCallback(const sensor_msgs::ImageConstPtr &img,
+  void DepthPoseCallback(const sensor_msgs::ImageConstPtr &img,
                          const geometry_msgs::PoseStampedConstPtr &pose);
-  void extrinsicCallback(const nav_msgs::OdometryConstPtr &odom);
-  void depthOdomCallback(const sensor_msgs::ImageConstPtr &img, const nav_msgs::OdometryConstPtr &odom);
-  void cloudCallback(const sensor_msgs::PointCloud2ConstPtr &img);
-  void odomCallback(const nav_msgs::OdometryConstPtr &odom);
+  void ExtrinsicCallback(const nav_msgs::OdometryConstPtr &odom);
+  void DepthOdometryCallback(const sensor_msgs::ImageConstPtr &img, const nav_msgs::OdometryConstPtr &odom);
+  void PointCloudCallback(const sensor_msgs::PointCloud2ConstPtr &img);
+  void OdometryCallback(const nav_msgs::OdometryConstPtr &odom);
 
   // update occupancy by raycasting
-  void updateOccupancyCallback(const ros::TimerEvent & /*event*/);
-  void visCallback(const ros::TimerEvent & /*event*/);
-  void fadingCallback(const ros::TimerEvent & /*event*/);
+  void UpdateOccupancyCallback(const ros::TimerEvent & /*event*/);
+  void VisualizationCallback(const ros::TimerEvent & /*event*/);
+  void FadingCallback(const ros::TimerEvent & /*event*/);
 
-  void clearBuffer(char casein, int bound);
+  void ClearBuffer(char case_index, int bound);
 
   // main update process
-  void moveRingBuffer();
-  void projectDepthImage();
-  void raycastProcess();
-  void raycastFromCloud();   // 专门为点云做的 raycast
-  void clearAndInflateLocalMap();
+  void MoveRingBuffer();
+  void ProjectDepthImage();
+  void ProcessRaycast();
+  void RaycastFromPointCloud();   // 专门为点云做的 raycast
+  void ClearAndInflateLocalMap();
 
-  inline void changeInfBuf(const bool dir, const int inf_buf_idx, const Eigen::Vector3i global_idx);
-  inline int setCacheOccupancy(Eigen::Vector3d pos, int occ);
-  Eigen::Vector3d closetPointInMap(const Eigen::Vector3d &pt, const Eigen::Vector3d &camera_pt);
-  void testIndexingCost();
-  bool checkDepthOdomNeedupdate();
-  void initMapBoundary();
+  inline void ChangeInflatedBuffer(const bool dir, const int inf_buf_idx, const Eigen::Vector3i global_idx);
+  inline int SetCachedOccupancy(Eigen::Vector3d pos, int occ);
+  Eigen::Vector3d ClosestPointInMap(const Eigen::Vector3d &pt, const Eigen::Vector3d &camera_pt);
+  void TestIndexingCost();
+  bool NeedsDepthOdometryUpdate();
+  void InitializeMapBoundary();
+  void UpdateOctreeVoxel(const Eigen::Vector3i &idx, bool occupied);
 
   // typedef message_filters::sync_policies::ExactTime<sensor_msgs::Image,
   // nav_msgs::Odometry> SyncPolicyImageOdom; typedef
   // message_filters::sync_policies::ExactTime<sensor_msgs::Image,
   // geometry_msgs::PoseStamped> SyncPolicyImagePose;
-  typedef message_filters::sync_policies::ApproximateTime<sensor_msgs::Image, nav_msgs::Odometry>
-      SyncPolicyImageOdom;
-  typedef message_filters::sync_policies::ApproximateTime<sensor_msgs::Image, geometry_msgs::PoseStamped>
-      SyncPolicyImagePose;
-  typedef shared_ptr<message_filters::Synchronizer<SyncPolicyImagePose>> SynchronizerImagePose;
-  typedef shared_ptr<message_filters::Synchronizer<SyncPolicyImageOdom>> SynchronizerImageOdom;
+  using SyncPolicyImageOdom =
+      message_filters::sync_policies::ApproximateTime<sensor_msgs::Image,
+                                                       nav_msgs::Odometry>;
+  using SyncPolicyImagePose =
+      message_filters::sync_policies::ApproximateTime<sensor_msgs::Image,
+                                                       geometry_msgs::PoseStamped>;
+  using SynchronizerImagePose =
+      std::shared_ptr<message_filters::Synchronizer<SyncPolicyImagePose>>;
+  using SynchronizerImageOdom =
+      std::shared_ptr<message_filters::Synchronizer<SyncPolicyImageOdom>>;
 
   ros::NodeHandle node_;
   shared_ptr<message_filters::Subscriber<sensor_msgs::Image>> depth_sub_;
@@ -233,6 +246,8 @@ private:
   ros::Publisher map_pub_, map_inf_pub_;
   ros::Timer occ_timer_, vis_timer_, fading_timer_;
 
+  std::unique_ptr<octomap::OcTree> octree_;
+
   //
   uniform_real_distribution<double> rand_noise_;
   normal_distribution<double> rand_noise2_;
@@ -242,251 +257,284 @@ private:
 /* ============================== definition of inline function
  * ============================== */
 
-inline int GridMap::setCacheOccupancy(Eigen::Vector3d pos, int occ)
+inline int GridMap::SetCachedOccupancy(Eigen::Vector3d pos, int occ)
 {
   if (occ != 1 && occ != 0)
-    return INVALID_IDX;
+    return kInvalidIndex;
 
-  Eigen::Vector3i id = pos2GlobalIdx(pos);
-  int idx_ctns = globalIdx2BufIdx(id);
+  Eigen::Vector3i id = PositionToGlobalIndex(pos);
+  int idx_ctns = GlobalIndexToBufferIndex(id);
 
-  md_.count_hit_and_miss_[idx_ctns] += 1;
+  mapping_data_.count_hit_and_miss[idx_ctns] += 1;
 
-  if (md_.count_hit_and_miss_[idx_ctns] == 1)
+  if (mapping_data_.count_hit_and_miss[idx_ctns] == 1)
   {
-    md_.cache_voxel_[md_.cache_voxel_cnt_++] = id;
+    mapping_data_.cache_voxel[mapping_data_.cache_voxel_count++] = id;
   }
 
   if (occ == 1)
-    md_.count_hit_[idx_ctns] += 1;
+    mapping_data_.count_hit[idx_ctns] += 1;
 
   return idx_ctns;
 }
 
-inline void GridMap::changeInfBuf(const bool dir, const int inf_buf_idx, const Eigen::Vector3i global_idx)
+inline void GridMap::ChangeInflatedBuffer(const bool dir, const int inf_buf_idx, const Eigen::Vector3i global_idx)
 {
-  int inf_grid = mp_.inf_grid_;
+  int inf_grid = mapping_parameters_.inf_grid;
   if (dir)
-    md_.occupancy_buffer_inflate_[inf_buf_idx] += GRID_MAP_OBS_FLAG;
+    mapping_data_.occupancy_buffer_inflate[inf_buf_idx] += PLAN_ENV_GRID_MAP_OBSTACLE_FLAG;
   else
-    md_.occupancy_buffer_inflate_[inf_buf_idx] -= GRID_MAP_OBS_FLAG;
+    mapping_data_.occupancy_buffer_inflate[inf_buf_idx] -= PLAN_ENV_GRID_MAP_OBSTACLE_FLAG;
 
   for (int x_inf = -inf_grid; x_inf <= inf_grid; ++x_inf)
     for (int y_inf = -inf_grid; y_inf <= inf_grid; ++y_inf)
       for (int z_inf = -inf_grid; z_inf <= inf_grid; ++z_inf)
       {
         Eigen::Vector3i id_inf(global_idx + Eigen::Vector3i(x_inf, y_inf, z_inf));
-#if GRID_MAP_NEW_PLATFORM_TEST
-        if (isInInfBuf(id_inf))
+#if PLAN_ENV_GRID_MAP_NEW_PLATFORM_TEST
+        if (IsInInflatedBuffer(id_inf))
         {
-          int id_inf_buf = globalIdx2InfBufIdx(id_inf);
+          int id_inf_buf = GlobalIndexToInflatedBufferIndex(id_inf);
           if (dir)
-            ++md_.occupancy_buffer_inflate_[id_inf_buf];
+            ++mapping_data_.occupancy_buffer_inflate[id_inf_buf];
           else
           {
-            --md_.occupancy_buffer_inflate_[id_inf_buf];
-            if (md_.occupancy_buffer_inflate_[id_inf_buf] > 65000) // An error case
+            --mapping_data_.occupancy_buffer_inflate[id_inf_buf];
+            if (mapping_data_.occupancy_buffer_inflate[id_inf_buf] > 65000) // An error case
             {
               t1 = ros::Time::now();
               ROS_ERROR("A negtive value of nearby obstacle number! reset the map.");
-              fill(md_.occupancy_buffer_.begin(), md_.occupancy_buffer_.end(), mp_.clamp_min_log_);
-              fill(md_.occupancy_buffer_inflate_.begin(), md_.occupancy_buffer_inflate_.end(), 0L);
+              fill(mapping_data_.occupancy_buffer.begin(), mapping_data_.occupancy_buffer.end(), mapping_parameters_.clamp_min_log);
+              fill(mapping_data_.occupancy_buffer_inflate.begin(), mapping_data_.occupancy_buffer_inflate.end(), 0L);
               t2 = ros::Time::now();
               ROS_WARN("reset the map time: t2-t1=%f", (t2 - t1).toSec());
             }
           }
 
-          if (md_.occupancy_buffer_inflate_[id_inf_buf] > 60000)
+          if (mapping_data_.occupancy_buffer_inflate[id_inf_buf] > 60000)
           {
-            cout << "2 occ=" << md_.occupancy_buffer_inflate_[id_inf_buf] << " id_inf_buf=" << id_inf_buf << " id_inf=" << id_inf.transpose() << " pos=" << globalIdx2Pos(id_inf).transpose() << endl;
+            cout << "2 occ=" << mapping_data_.occupancy_buffer_inflate[id_inf_buf] << " id_inf_buf=" << id_inf_buf << " id_inf=" << id_inf.transpose() << " pos=" << GlobalIndexToPosition(id_inf).transpose() << endl;
           }
         }
         else
         {
-          cout << "id_inf=" << id_inf.transpose() << " md_.ringbuffer_inf_upbound3i_=" << md_.ringbuffer_inf_upbound3i_.transpose() << " md_.ringbuffer_upbound3i_=" << md_.ringbuffer_upbound3i_.transpose() << endl;
+          cout << "id_inf=" << id_inf.transpose() << " md_.ringbuffer_inf_upbound3i_=" << mapping_data_.ringbuffer_inf_upbound3i.transpose() << " md_.ringbuffer_upbound3i_=" << mapping_data_.ringbuffer_upbound3i.transpose() << endl;
           ROS_ERROR("isInInfBuf return false 1");
         }
 
 #else
-        int id_inf_buf = globalIdx2InfBufIdx(id_inf);
+        int id_inf_buf = GlobalIndexToInflatedBufferIndex(id_inf);
         if (dir)
-          ++md_.occupancy_buffer_inflate_[id_inf_buf];
+          ++mapping_data_.occupancy_buffer_inflate[id_inf_buf];
         else
         {
-          --md_.occupancy_buffer_inflate_[id_inf_buf];
-          if (md_.occupancy_buffer_inflate_[id_inf_buf] > 65000) // An error case
+          --mapping_data_.occupancy_buffer_inflate[id_inf_buf];
+          if (mapping_data_.occupancy_buffer_inflate[id_inf_buf] > 65000) // An error case
           {
             ros::Time t1, t2;
             t1 = ros::Time::now();
             ROS_ERROR("A negtive value of nearby obstacle number! reset the map.");
-            fill(md_.occupancy_buffer_.begin(), md_.occupancy_buffer_.end(), mp_.clamp_min_log_);
-            fill(md_.occupancy_buffer_inflate_.begin(), md_.occupancy_buffer_inflate_.end(), 0L);
+            fill(mapping_data_.occupancy_buffer.begin(), mapping_data_.occupancy_buffer.end(), mapping_parameters_.clamp_min_log);
+            fill(mapping_data_.occupancy_buffer_inflate.begin(), mapping_data_.occupancy_buffer_inflate.end(), 0L);
             t2 = ros::Time::now();
             ROS_WARN("reset the map time: t2-t1=%f", (t2 - t1).toSec());
           }
         }
-#endif
+#endif  // DIFF_PLANNER_PLAN_ENV_INCLUDE_PLAN_ENV_GRID_MAP_H_
       }
 }
 
-inline int GridMap::globalIdx2BufIdx(const Eigen::Vector3i &id)
+inline int GridMap::GlobalIndexToBufferIndex(const Eigen::Vector3i &id)
 {
-  int x_buffer = (id(0) - md_.ringbuffer_origin3i_(0)) % md_.ringbuffer_size3i_(0);
-  int y_buffer = (id(1) - md_.ringbuffer_origin3i_(1)) % md_.ringbuffer_size3i_(1);
-  int z_buffer = (id(2) - md_.ringbuffer_origin3i_(2)) % md_.ringbuffer_size3i_(2);
+  int x_buffer = (id(0) - mapping_data_.ringbuffer_origin3i(0)) % mapping_data_.ringbuffer_size3i(0);
+  int y_buffer = (id(1) - mapping_data_.ringbuffer_origin3i(1)) % mapping_data_.ringbuffer_size3i(1);
+  int z_buffer = (id(2) - mapping_data_.ringbuffer_origin3i(2)) % mapping_data_.ringbuffer_size3i(2);
   if (x_buffer < 0)
-    x_buffer += md_.ringbuffer_size3i_(0);
+    x_buffer += mapping_data_.ringbuffer_size3i(0);
   if (y_buffer < 0)
-    y_buffer += md_.ringbuffer_size3i_(1);
+    y_buffer += mapping_data_.ringbuffer_size3i(1);
   if (z_buffer < 0)
-    z_buffer += md_.ringbuffer_size3i_(2);
+    z_buffer += mapping_data_.ringbuffer_size3i(2);
 
-  return md_.ringbuffer_size3i_(0) * md_.ringbuffer_size3i_(1) * z_buffer + md_.ringbuffer_size3i_(0) * y_buffer + x_buffer;
+  return mapping_data_.ringbuffer_size3i(0) * mapping_data_.ringbuffer_size3i(1) * z_buffer + mapping_data_.ringbuffer_size3i(0) * y_buffer + x_buffer;
 }
 
-inline int GridMap::globalIdx2InfBufIdx(const Eigen::Vector3i &id)
+inline int GridMap::GlobalIndexToInflatedBufferIndex(const Eigen::Vector3i &id)
 {
-  int x_buffer = (id(0) - md_.ringbuffer_inf_origin3i_(0)) % md_.ringbuffer_inf_size3i_(0);
-  int y_buffer = (id(1) - md_.ringbuffer_inf_origin3i_(1)) % md_.ringbuffer_inf_size3i_(1);
-  int z_buffer = (id(2) - md_.ringbuffer_inf_origin3i_(2)) % md_.ringbuffer_inf_size3i_(2);
+  int x_buffer = (id(0) - mapping_data_.ringbuffer_inf_origin3i(0)) % mapping_data_.ringbuffer_inf_size3i(0);
+  int y_buffer = (id(1) - mapping_data_.ringbuffer_inf_origin3i(1)) % mapping_data_.ringbuffer_inf_size3i(1);
+  int z_buffer = (id(2) - mapping_data_.ringbuffer_inf_origin3i(2)) % mapping_data_.ringbuffer_inf_size3i(2);
   if (x_buffer < 0)
-    x_buffer += md_.ringbuffer_inf_size3i_(0);
+    x_buffer += mapping_data_.ringbuffer_inf_size3i(0);
   if (y_buffer < 0)
-    y_buffer += md_.ringbuffer_inf_size3i_(1);
+    y_buffer += mapping_data_.ringbuffer_inf_size3i(1);
   if (z_buffer < 0)
-    z_buffer += md_.ringbuffer_inf_size3i_(2);
+    z_buffer += mapping_data_.ringbuffer_inf_size3i(2);
 
-  return md_.ringbuffer_inf_size3i_(0) * md_.ringbuffer_inf_size3i_(1) * z_buffer + md_.ringbuffer_inf_size3i_(0) * y_buffer + x_buffer;
+  return mapping_data_.ringbuffer_inf_size3i(0) * mapping_data_.ringbuffer_inf_size3i(1) * z_buffer + mapping_data_.ringbuffer_inf_size3i(0) * y_buffer + x_buffer;
 }
 
-inline Eigen::Vector3i GridMap::BufIdx2GlobalIdx(size_t address)
+inline Eigen::Vector3i GridMap::BufferIndexToGlobalIndex(size_t address)
 {
 
-  const int ringbuffer_xysize = md_.ringbuffer_size3i_(0) * md_.ringbuffer_size3i_(1);
+  const int ringbuffer_xysize = mapping_data_.ringbuffer_size3i(0) * mapping_data_.ringbuffer_size3i(1);
   int zid_in_buffer = address / ringbuffer_xysize;
   address %= ringbuffer_xysize;
-  int yid_in_buffer = address / md_.ringbuffer_size3i_(0);
-  int xid_in_buffer = address % md_.ringbuffer_size3i_(0);
+  int yid_in_buffer = address / mapping_data_.ringbuffer_size3i(0);
+  int xid_in_buffer = address % mapping_data_.ringbuffer_size3i(0);
 
-  int xid_global = xid_in_buffer + md_.ringbuffer_origin3i_(0);
-  if (xid_global > md_.ringbuffer_upbound3i_(0))
-    xid_global -= md_.ringbuffer_size3i_(0);
-  int yid_global = yid_in_buffer + md_.ringbuffer_origin3i_(1);
-  if (yid_global > md_.ringbuffer_upbound3i_(1))
-    yid_global -= md_.ringbuffer_size3i_(1);
-  int zid_global = zid_in_buffer + md_.ringbuffer_origin3i_(2);
-  if (zid_global > md_.ringbuffer_upbound3i_(2))
-    zid_global -= md_.ringbuffer_size3i_(2);
+  int xid_global = xid_in_buffer + mapping_data_.ringbuffer_origin3i(0);
+  if (xid_global > mapping_data_.ringbuffer_upbound3i(0))
+    xid_global -= mapping_data_.ringbuffer_size3i(0);
+  int yid_global = yid_in_buffer + mapping_data_.ringbuffer_origin3i(1);
+  if (yid_global > mapping_data_.ringbuffer_upbound3i(1))
+    yid_global -= mapping_data_.ringbuffer_size3i(1);
+  int zid_global = zid_in_buffer + mapping_data_.ringbuffer_origin3i(2);
+  if (zid_global > mapping_data_.ringbuffer_upbound3i(2))
+    zid_global -= mapping_data_.ringbuffer_size3i(2);
 
   return Eigen::Vector3i(xid_global, yid_global, zid_global);
 }
 
-inline Eigen::Vector3i GridMap::infBufIdx2GlobalIdx(size_t address)
+inline Eigen::Vector3i GridMap::InflatedBufferIndexToGlobalIndex(size_t address)
 {
 
-  const int ringbuffer_xysize = md_.ringbuffer_inf_size3i_(0) * md_.ringbuffer_inf_size3i_(1);
+  const int ringbuffer_xysize = mapping_data_.ringbuffer_inf_size3i(0) * mapping_data_.ringbuffer_inf_size3i(1);
   int zid_in_buffer = address / ringbuffer_xysize;
   address %= ringbuffer_xysize;
-  int yid_in_buffer = address / md_.ringbuffer_inf_size3i_(0);
-  int xid_in_buffer = address % md_.ringbuffer_inf_size3i_(0);
+  int yid_in_buffer = address / mapping_data_.ringbuffer_inf_size3i(0);
+  int xid_in_buffer = address % mapping_data_.ringbuffer_inf_size3i(0);
 
-  int xid_global = xid_in_buffer + md_.ringbuffer_inf_origin3i_(0);
-  if (xid_global > md_.ringbuffer_inf_upbound3i_(0))
-    xid_global -= md_.ringbuffer_inf_size3i_(0);
-  int yid_global = yid_in_buffer + md_.ringbuffer_inf_origin3i_(1);
-  if (yid_global > md_.ringbuffer_inf_upbound3i_(1))
-    yid_global -= md_.ringbuffer_inf_size3i_(1);
-  int zid_global = zid_in_buffer + md_.ringbuffer_inf_origin3i_(2);
-  if (zid_global > md_.ringbuffer_inf_upbound3i_(2))
-    zid_global -= md_.ringbuffer_inf_size3i_(2);
+  int xid_global = xid_in_buffer + mapping_data_.ringbuffer_inf_origin3i(0);
+  if (xid_global > mapping_data_.ringbuffer_inf_upbound3i(0))
+    xid_global -= mapping_data_.ringbuffer_inf_size3i(0);
+  int yid_global = yid_in_buffer + mapping_data_.ringbuffer_inf_origin3i(1);
+  if (yid_global > mapping_data_.ringbuffer_inf_upbound3i(1))
+    yid_global -= mapping_data_.ringbuffer_inf_size3i(1);
+  int zid_global = zid_in_buffer + mapping_data_.ringbuffer_inf_origin3i(2);
+  if (zid_global > mapping_data_.ringbuffer_inf_upbound3i(2))
+    zid_global -= mapping_data_.ringbuffer_inf_size3i(2);
 
   return Eigen::Vector3i(xid_global, yid_global, zid_global);
 }
 
-inline int GridMap::getOccupancy(Eigen::Vector3d pos)
+inline int GridMap::GetOccupancy(Eigen::Vector3d pos)
 {
-  if (mp_.enable_virtual_wall_ && (pos(2) >= mp_.virtual_ceil_ || pos(2) <= mp_.virtual_ground_))
+  if (mapping_parameters_.enable_virtual_wall && (pos(2) >= mapping_parameters_.virtual_ceil || pos(2) <= mapping_parameters_.virtual_ground))
     return -1;
 
-  if (!isInBuf(pos))
+  if (!IsInBuffer(pos))
     return 0;
 
-  return md_.occupancy_buffer_[globalIdx2BufIdx(pos2GlobalIdx(pos))] > mp_.min_occupancy_log_ ? 1 : 0;
+  const Eigen::Vector3i idx = PositionToGlobalIndex(pos);
+  if (IsOctreeBackend())
+    return IsOctreeOccupied(idx, mapping_parameters_.min_occupancy_log) ? 1 : 0;
+
+  return mapping_data_.occupancy_buffer[GlobalIndexToBufferIndex(idx)] > mapping_parameters_.min_occupancy_log ? 1 : 0;
 }
 
-inline int GridMap::getInflateOccupancy(Eigen::Vector3d pos)
+inline int GridMap::GetInflatedOccupancy(Eigen::Vector3d pos)
 {
-  if (mp_.enable_virtual_wall_ && (pos(2) >= mp_.virtual_ceil_ || pos(2) <= mp_.virtual_ground_))
+  if (mapping_parameters_.enable_virtual_wall && (pos(2) >= mapping_parameters_.virtual_ceil || pos(2) <= mapping_parameters_.virtual_ground))
     return -1;
   
-  if (!isInInfBuf(pos))
+  if (!IsInInflatedBuffer(pos))
     return 0;
 
-  return int(md_.occupancy_buffer_inflate_[globalIdx2InfBufIdx(pos2GlobalIdx(pos))]);
+  if (!IsOctreeBackend())
+    return int(mapping_data_.occupancy_buffer_inflate[GlobalIndexToInflatedBufferIndex(PositionToGlobalIndex(pos))]);
+
+  const Eigen::Vector3i center = PositionToGlobalIndex(pos);
+  const int radius = mapping_parameters_.inf_grid;
+  const double occupancy_log_threshold =
+      mapping_data_.use_lidar_prob_for_update ? mapping_parameters_.lidar_min_occupancy_log
+                                              : mapping_parameters_.min_occupancy_log;
+  for (int dx = -radius; dx <= radius; ++dx)
+    for (int dy = -radius; dy <= radius; ++dy)
+      for (int dz = -radius; dz <= radius; ++dz)
+        if (IsOctreeOccupied(center + Eigen::Vector3i(dx, dy, dz), occupancy_log_threshold))
+          return 1;
+  return 0;
 }
 
-inline bool GridMap::isInBuf(const Eigen::Vector3d &pos)
+inline bool GridMap::IsOctreeBackend() const
 {
-  if (pos(0) < md_.ringbuffer_lowbound3d_(0) || pos(1) < md_.ringbuffer_lowbound3d_(1) || pos(2) < md_.ringbuffer_lowbound3d_(2))
+  return mapping_parameters_.backend == "octree";
+}
+
+inline bool GridMap::IsOctreeOccupied(const Eigen::Vector3i &idx, double occupancy_log_threshold)
+{
+  if (!octree_ || !IsInBuffer(idx))
+    return false;
+  const Eigen::Vector3d center((idx(0) + 0.5) * mapping_parameters_.resolution,
+                               (idx(1) + 0.5) * mapping_parameters_.resolution,
+                               (idx(2) + 0.5) * mapping_parameters_.resolution);
+  const octomap::OcTreeNode *node = octree_->search(center.x(), center.y(), center.z());
+  return node != nullptr && node->getLogOdds() > occupancy_log_threshold;
+}
+
+inline bool GridMap::IsInBuffer(const Eigen::Vector3d &pos)
+{
+  if (pos(0) < mapping_data_.ringbuffer_lowbound3d(0) || pos(1) < mapping_data_.ringbuffer_lowbound3d(1) || pos(2) < mapping_data_.ringbuffer_lowbound3d(2))
   {
     return false;
   }
-  if (pos(0) > md_.ringbuffer_upbound3d_(0) || pos(1) > md_.ringbuffer_upbound3d_(1) || pos(2) > md_.ringbuffer_upbound3d_(2))
+  if (pos(0) > mapping_data_.ringbuffer_upbound3d(0) || pos(1) > mapping_data_.ringbuffer_upbound3d(1) || pos(2) > mapping_data_.ringbuffer_upbound3d(2))
   {
     return false;
   }
   return true;
 }
 
-inline bool GridMap::isInBuf(const Eigen::Vector3i &idx)
+inline bool GridMap::IsInBuffer(const Eigen::Vector3i &idx)
 {
-  if (idx(0) < md_.ringbuffer_lowbound3i_(0) || idx(1) < md_.ringbuffer_lowbound3i_(1) || idx(2) < md_.ringbuffer_lowbound3i_(2))
+  if (idx(0) < mapping_data_.ringbuffer_lowbound3i(0) || idx(1) < mapping_data_.ringbuffer_lowbound3i(1) || idx(2) < mapping_data_.ringbuffer_lowbound3i(2))
   {
     return false;
   }
-  if (idx(0) > md_.ringbuffer_upbound3i_(0) || idx(1) > md_.ringbuffer_upbound3i_(1) || idx(2) > md_.ringbuffer_upbound3i_(2))
+  if (idx(0) > mapping_data_.ringbuffer_upbound3i(0) || idx(1) > mapping_data_.ringbuffer_upbound3i(1) || idx(2) > mapping_data_.ringbuffer_upbound3i(2))
   {
     return false;
   }
   return true;
 }
 
-inline bool GridMap::isInInfBuf(const Eigen::Vector3d &pos)
+inline bool GridMap::IsInInflatedBuffer(const Eigen::Vector3d &pos)
 {
-  if (pos(0) < md_.ringbuffer_inf_lowbound3d_(0) || pos(1) < md_.ringbuffer_inf_lowbound3d_(1) || pos(2) < md_.ringbuffer_inf_lowbound3d_(2))
+  if (pos(0) < mapping_data_.ringbuffer_inf_lowbound3d(0) || pos(1) < mapping_data_.ringbuffer_inf_lowbound3d(1) || pos(2) < mapping_data_.ringbuffer_inf_lowbound3d(2))
   {
     return false;
   }
-  if (pos(0) > md_.ringbuffer_inf_upbound3d_(0) || pos(1) > md_.ringbuffer_inf_upbound3d_(1) || pos(2) > md_.ringbuffer_inf_upbound3d_(2))
-  {
-    return false;
-  }
-  return true;
-}
-
-inline bool GridMap::isInInfBuf(const Eigen::Vector3i &idx)
-{
-  if (idx(0) < md_.ringbuffer_inf_lowbound3i_(0) || idx(1) < md_.ringbuffer_inf_lowbound3i_(1) || idx(2) < md_.ringbuffer_inf_lowbound3i_(2))
-  {
-    return false;
-  }
-  if (idx(0) > md_.ringbuffer_inf_upbound3i_(0) || idx(1) > md_.ringbuffer_inf_upbound3i_(1) || idx(2) > md_.ringbuffer_inf_upbound3i_(2))
+  if (pos(0) > mapping_data_.ringbuffer_inf_upbound3d(0) || pos(1) > mapping_data_.ringbuffer_inf_upbound3d(1) || pos(2) > mapping_data_.ringbuffer_inf_upbound3d(2))
   {
     return false;
   }
   return true;
 }
 
-inline Eigen::Vector3d GridMap::globalIdx2Pos(const Eigen::Vector3i &id) // t ~ 0us
+inline bool GridMap::IsInInflatedBuffer(const Eigen::Vector3i &idx)
 {
-  return Eigen::Vector3d((id(0) + 0.5) * mp_.resolution_, (id(1) + 0.5) * mp_.resolution_, (id(2) + 0.5) * mp_.resolution_);
+  if (idx(0) < mapping_data_.ringbuffer_inf_lowbound3i(0) || idx(1) < mapping_data_.ringbuffer_inf_lowbound3i(1) || idx(2) < mapping_data_.ringbuffer_inf_lowbound3i(2))
+  {
+    return false;
+  }
+  if (idx(0) > mapping_data_.ringbuffer_inf_upbound3i(0) || idx(1) > mapping_data_.ringbuffer_inf_upbound3i(1) || idx(2) > mapping_data_.ringbuffer_inf_upbound3i(2))
+  {
+    return false;
+  }
+  return true;
 }
 
-inline Eigen::Vector3i GridMap::pos2GlobalIdx(const Eigen::Vector3d &pos)
+inline Eigen::Vector3d GridMap::GlobalIndexToPosition(const Eigen::Vector3i &id) // t ~ 0us
 {
-  return (pos * mp_.resolution_inv_).array().floor().cast<int>(); // more than twice faster than std::floor()
+  return Eigen::Vector3d((id(0) + 0.5) * mapping_parameters_.resolution, (id(1) + 0.5) * mapping_parameters_.resolution, (id(2) + 0.5) * mapping_parameters_.resolution);
 }
 
-inline double GridMap::getResolution() { return mp_.resolution_; }
+inline Eigen::Vector3i GridMap::PositionToGlobalIndex(const Eigen::Vector3d &pos)
+{
+  return (pos * mapping_parameters_.resolution_inv).array().floor().cast<int>(); // more than twice faster than std::floor()
+}
+
+inline double GridMap::GetResolution() { return mapping_parameters_.resolution; }
 
 #endif
